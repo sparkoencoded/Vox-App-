@@ -1,0 +1,45 @@
+{
+  "entities": {
+    "userProfile": {
+      "title": "UserProfile",
+      "description": "User profile with their custom settings and optional personal Gemini API key",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth user UID" },
+        "email": { "type": "string", "description": "User email address" },
+        "displayName": { "type": "string", "description": "User display name" },
+        "photoURL": { "type": "string", "description": "User profile image URL" },
+        "customGeminiApiKey": { "type": "string", "description": "User personal Gemini API key for free tier usage" },
+        "preferredAIVoice": { "type": "string", "description": "Default selected AI voice" },
+        "preferredExportFormat": { "type": "string", "enum": ["mp3", "wav"], "description": "Preferred audio format" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Last updated timestamp" }
+      },
+      "required": ["uid"]
+    },
+    "historyItem": {
+      "title": "HistoryItem",
+      "description": "User audio synthesis and transcription history record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Unique history item identifier" },
+        "userId": { "type": "string", "description": "Owner user UID" },
+        "text": { "type": "string", "description": "Transcribed or synthesized text" },
+        "language": { "type": "string", "description": "Target language or voice name" },
+        "type": { "type": "string", "enum": ["tts", "stt"], "description": "Conversion type" },
+        "fileName": { "type": "string", "description": "Source text or audio filename if uploaded" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp when created" }
+      },
+      "required": ["id", "userId", "text", "type"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/userProfile" },
+      "description": "User profile documents keyed by Auth UID"
+    },
+    "/users/{userId}/history/{historyId}": {
+      "schema": { "$ref": "#/entities/historyItem" },
+      "description": "User history records subcollection"
+    }
+  }
+}

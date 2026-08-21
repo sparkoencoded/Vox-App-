@@ -1,0 +1,10 @@
+{
+  "name": "VoxAI",
+  "description": "Multi-language Text-to-Speech & Speech-to-Text Studio with text file upload and direct audio export (MP3 & WAV).",
+  "requestFramePermissions": [
+    "microphone"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
