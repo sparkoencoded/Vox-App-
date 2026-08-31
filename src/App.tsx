@@ -38,7 +38,12 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { GoogleGenAI } from "@google/genai";
-import { convertBlobToWav, extractTextFromFile } from './utils/audio';
+import { 
+  convertBlobToAudioFormat, 
+  convertBlobToWav, 
+  rawPcmToWav, 
+  extractTextFromFile 
+} from './utils/audio';
 import { 
   auth, 
   googleProvider, 
@@ -442,7 +447,8 @@ export default function App() {
       const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
       if (base64Audio) {
         const rawBytes = Uint8Array.from(atob(base64Audio), c => c.charCodeAt(0));
-        return new Blob([rawBytes], { type: 'audio/mp3' });
+        // Wrap raw 24kHz 16-bit PCM in a standard RIFF WAV container for universal playback and decoding
+        return rawPcmToWav(rawBytes, 24000, 1);
       }
       return null;
     } catch (error: any) {
@@ -563,13 +569,9 @@ export default function App() {
         return;
       }
 
-      let finalBlob: Blob = baseBlob;
-      let extension = 'mp3';
-
-      if (format === 'wav') {
-        extension = 'wav';
-        finalBlob = await convertBlobToWav(baseBlob);
-      }
+      // Convert to requested format (MP3 or WAV)
+      const finalBlob = await convertBlobToAudioFormat(baseBlob, format, 24000);
+      const extension = format;
 
       const fileNamePrefix = uploadedFile?.name 
         ? uploadedFile.name.replace(/\.[^/.]+$/, "") 
