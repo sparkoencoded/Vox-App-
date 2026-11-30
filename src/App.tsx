@@ -26,18 +26,11 @@ import {
   Sliders,
   Copy,
   Radio,
-  Key,
   LogIn,
   LogOut,
-  User as UserIcon,
-  ShieldCheck,
-  ExternalLink,
-  Save,
-  Eye,
-  EyeOff
+  User as UserIcon
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { GoogleGenAI } from "@google/genai";
 import { 
   convertBlobToAudioFormat, 
   convertBlobToWav, 
@@ -85,7 +78,7 @@ const AI_VOICES: AIVoice[] = [
   { id: 'Kore', name: 'Kore', gender: 'Female', description: 'Studio Broadcast • Natural & Clear' },
   { id: 'Puck', name: 'Puck', gender: 'Male', description: 'Dynamic & Expressive' },
   { id: 'Charon', name: 'Charon', gender: 'Male', description: 'Deep Cinematic • Authoritative' },
-  { id: 'Aoede', name: 'Aoede', gender: 'Female', description: 'Warm • Melodic & Engaging' },
+  { id: 'Zephyr', name: 'Zephyr', gender: 'Female', description: 'Warm • Melodic & Engaging' },
   { id: 'Fenrir', name: 'Fenrir', gender: 'Male', description: 'Commanding • Confident' },
 ];
 
@@ -114,12 +107,12 @@ export default function App() {
   // Auth & User State
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
-  const [apiKeyInput, setApiKeyInput] = useState('');
-  const [userSavedApiKey, setUserSavedApiKey] = useState<string>('');
-  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
-  const [showApiKeyText, setShowApiKeyText] = useState(false);
-  const [isSavingApiKey, setIsSavingApiKey] = useState(false);
-  const [apiKeySuccessNotice, setApiKeySuccessNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
+
+  const showError = (message: string) => {
+    setErrorNotice(message);
+    setTimeout(() => setErrorNotice((prev) => (prev === message ? null : prev)), 6000);
+  };
 
   // Common State
   const [mode, setMode] = useState<Mode>('tts');
@@ -163,13 +156,6 @@ export default function App() {
 
   const synth = typeof window !== 'undefined' ? window.speechSynthesis : null;
 
-  // Active Gemini AI Instance helper
-  const getAIClient = () => {
-    // Prefer user's personal free Gemini API key if provided, fallback to environment key
-    const activeKey = userSavedApiKey || process.env.GEMINI_API_KEY || '';
-    return new GoogleGenAI({ apiKey: activeKey });
-  };
-
   // Listen to Auth State & Sync User Profile
   useEffect(() => {
     testFirestoreConnection();
@@ -179,17 +165,15 @@ export default function App() {
       setIsAuthLoading(false);
 
       if (user) {
-        // Load user settings and API key from Firestore
+        // Load user preferences from Firestore
         try {
           const userDocRef = doc(db, 'users', user.uid);
           const userDoc = await getDoc(userDocRef);
           if (userDoc.exists()) {
             const data = userDoc.data();
-            if (data.customGeminiApiKey) {
-              setUserSavedApiKey(data.customGeminiApiKey);
-              setApiKeyInput(data.customGeminiApiKey);
+            if (data.preferredAIVoice && AI_VOICES.some(v => v.id === data.preferredAIVoice)) {
+              setSelectedAIVoice(data.preferredAIVoice);
             }
-            if (data.preferredAIVoice) setSelectedAIVoice(data.preferredAIVoice);
             if (data.preferredExportFormat) setExportFormat(data.preferredExportFormat);
           }
 
@@ -216,11 +200,6 @@ export default function App() {
           console.error("Error loading user profile from Firestore:", e);
         }
       } else {
-        // Load local fallback key & history
-        const localKey = localStorage.getItem('voxai_custom_api_key') || '';
-        setUserSavedApiKey(localKey);
-        setApiKeyInput(localKey);
-
         const savedHistory = localStorage.getItem('voxai_history');
         if (savedHistory) {
           try {
@@ -335,7 +314,7 @@ export default function App() {
       console.error("Sign in failed:", err);
       // If popup fails due to iframe sandbox, offer anonymous sign in
       if (err?.code === 'auth/popup-blocked' || err?.code === 'auth/cancelled-popup-request') {
-        alert("Popups are blocked in the iframe preview. You can also test with Anonymous Sign-In or open in a new tab.");
+        showError("Popups are blocked in the iframe preview. You can also test with Guest Sign-In or open in a new tab.");
       }
     }
   };
@@ -353,39 +332,9 @@ export default function App() {
   const handleSignOut = async () => {
     try {
       await firebaseSignOut(auth);
-      setUserSavedApiKey('');
-      setApiKeyInput('');
     } catch (err) {
       console.error("Sign out failed:", err);
     }
-  };
-
-  // Save User's Personal Gemini API Key
-  const handleSaveApiKey = async () => {
-    setIsSavingApiKey(true);
-    const cleanedKey = apiKeyInput.trim();
-    setUserSavedApiKey(cleanedKey);
-    localStorage.setItem('voxai_custom_api_key', cleanedKey);
-
-    if (currentUser) {
-      try {
-        const userDocRef = doc(db, 'users', currentUser.uid);
-        await setDoc(userDocRef, {
-          uid: currentUser.uid,
-          customGeminiApiKey: cleanedKey,
-          preferredAIVoice: selectedAIVoice,
-          preferredExportFormat: exportFormat,
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
-      } catch (err) {
-        console.error("Failed to save API key to Firestore:", err);
-      }
-    }
-
-    setIsSavingApiKey(false);
-    setShowApiKeyModal(false);
-    setApiKeySuccessNotice(cleanedKey ? 'Personal Gemini API key connected' : 'Removed custom API key');
-    setTimeout(() => setApiKeySuccessNotice(null), 4000);
   };
 
   // Text File Upload Handler
@@ -399,7 +348,7 @@ export default function App() {
       saveToHistory(extracted.text, 'tts', extracted.name);
     } catch (err) {
       console.error('Failed to read text file:', err);
-      alert('Could not read the uploaded text file. Please ensure it contains readable text.');
+      showError('Could not read the uploaded text file. Please ensure it contains readable text.');
     }
   };
 
@@ -426,37 +375,31 @@ export default function App() {
     }
   };
 
-  // Generate Audio Blob using Gemini 3.1 Flash TTS
+  // Generate Audio Blob via server-side Gemini 3.8 Flash Lite TTS
   const generateGeminiAudio = async (textToSpeak: string): Promise<Blob | null> => {
     try {
-      const aiClient = getAIClient();
-      const response = await aiClient.models.generateContent({
-        model: "gemini-3.1-flash-tts-preview",
-        contents: [{ parts: [{ text: textToSpeak }] }],
-        config: {
-          //@ts-ignore - responseModalities supported on preview TTS
-          responseModalities: ["AUDIO"],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: { voiceName: selectedAIVoice },
-            },
-          },
-        },
+      const response = await fetch('/api/gemini/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: textToSpeak,
+          voiceName: selectedAIVoice,
+        }),
       });
 
-      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
-      if (base64Audio) {
-        const rawBytes = Uint8Array.from(atob(base64Audio), c => c.charCodeAt(0));
-        // Wrap raw 24kHz 16-bit PCM in a standard RIFF WAV container for universal playback and decoding
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'Failed to synthesize speech.');
+      }
+
+      if (data?.audioBase64) {
+        const rawBytes = Uint8Array.from(atob(data.audioBase64), c => c.charCodeAt(0));
         return rawPcmToWav(rawBytes, 24000, 1);
       }
-      return null;
+      throw new Error('No audio data received from the server.');
     } catch (error: any) {
       console.error('AI Voice synthesis error:', error);
-      if (error?.message?.includes('API_KEY_INVALID') || error?.message?.includes('403')) {
-        alert("Your Gemini API key was not recognized or has insufficient permissions. Please check your key in the settings.");
-        setShowApiKeyModal(true);
-      }
+      showError(error?.message || 'Could not synthesize neural audio. Please try again.');
       return null;
     }
   };
@@ -502,12 +445,10 @@ export default function App() {
 
           await audioPlayerRef.current.play();
           saveToHistory(text, 'tts', uploadedFile?.name);
-        } else {
-          speakNative();
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error('Playback error:', err);
-        speakNative();
+        showError(err?.message || 'Unable to play synthesized audio.');
       } finally {
         setIsSynthesizing(false);
       }
@@ -564,7 +505,6 @@ export default function App() {
       }
 
       if (!baseBlob) {
-        alert('Could not synthesize audio. Please verify your Gemini API key and connection.');
         setIsExporting(false);
         return;
       }
@@ -592,7 +532,7 @@ export default function App() {
       saveToHistory(text, 'tts', uploadedFile?.name);
     } catch (err) {
       console.error('Audio export error:', err);
-      alert('An error occurred while exporting audio. Please try again.');
+      showError('An error occurred while exporting audio. Please try again.');
     } finally {
       setIsExporting(false);
       setIsSynthesizing(false);
@@ -656,67 +596,82 @@ export default function App() {
         setTranscriptionStatus('Listening...');
       } catch (err) {
         console.error("Microphone access error:", err);
-        alert("Microphone access was denied or is unavailable in this environment.");
+        showError("Microphone access was denied or is unavailable in this environment.");
       }
     }
   };
 
-  // STT Audio File Upload
+  // STT Audio File Upload via server-side Gemini 3.5 Transcribe
   const handleAudioFileUpload = async (file: File) => {
     setIsTranslating(true);
     setTranscriptionStatus('Analyzing Audio...');
-    
-    try {
-      const reader = new FileReader();
-      reader.readAsDataURL(file);
-      reader.onload = async () => {
-        const base64Data = (reader.result as string).split(',')[1];
-        const aiClient = getAIClient();
-        
-        const response = await aiClient.models.generateContent({
-          model: "gemini-2.5-flash",
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { inlineData: { data: base64Data, mimeType: file.type || 'audio/mp3' } },
-                { text: "Transcribe the spoken audio in this file accurately with proper punctuation and capitalization. Return only the transcription." }
-              ]
-            }
-          ]
-        });
 
-        const transcribed = response.text || 'Transcription failed.';
-        setText(transcribed);
-        setUploadedFile({ name: file.name, size: file.size });
-        saveToHistory(transcribed, 'stt', file.name);
-        setIsTranslating(false);
-        setTranscriptionStatus('Complete');
-      };
-    } catch (error) {
+    try {
+      const base64Data = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = reader.result;
+          if (typeof result === 'string' && result.includes(',')) {
+            resolve(result.split(',')[1]);
+          } else {
+            reject(new Error('Failed to encode audio file.'));
+          }
+        };
+        reader.onerror = () => reject(reader.error || new Error('Failed to read audio file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const response = await fetch('/api/gemini/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audioBase64: base64Data,
+          mimeType: file.type || 'audio/mp3',
+        }),
+      });
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'Could not transcribe the audio file.');
+      }
+
+      const transcribed = data.text || 'Transcription failed.';
+      setText(transcribed);
+      setUploadedFile({ name: file.name, size: file.size });
+      saveToHistory(transcribed, 'stt', file.name);
+      setTranscriptionStatus('Complete');
+    } catch (error: any) {
       console.error("File transcription error:", error);
-      setIsTranslating(false);
       setTranscriptionStatus('Error');
-      alert('Could not transcribe the audio file. Please check your Gemini API key.');
+      showError(error?.message || 'Could not transcribe the audio file.');
+    } finally {
+      setIsTranslating(false);
     }
   };
 
-  // AI Translation
+  // AI Translation via server-side Gemini 4 Hydrogen
   const translateText = async () => {
     if (!text.trim() || !targetLang) return;
     setIsTranslating(true);
     try {
-      const aiClient = getAIClient();
-      const response = await aiClient.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: `Translate the following text into ${targetLang}. Preserve tone and natural fluency. Only return the exact translated text without markdown wrappers or notes:\n\n"${text}"`,
+      const response = await fetch('/api/gemini/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, targetLang }),
       });
-      const translated = response.text?.trim() || text;
+
+      const data = await response.json();
+      if (!response.ok) {
+        throw new Error(data?.error || 'Translation failed.');
+      }
+
+      const translated = data.text?.trim() || text;
       setText(translated);
       setLastAudioBlob(null);
       setAudioUrl(null);
-    } catch (error) {
+    } catch (error: any) {
       console.error('Translation error:', error);
+      showError(error?.message || 'Could not translate text.');
     } finally {
       setIsTranslating(false);
     }
@@ -749,7 +704,7 @@ export default function App() {
                   Firebase Sync
                 </span>
               </div>
-              <p className="text-xs text-slate-400">Multi-Language Speech Studio • Personal Gemini Key Support</p>
+              <p className="text-xs text-slate-400">Multi-Language Speech Studio • Neural TTS & Transcription</p>
             </div>
           </div>
 
@@ -780,20 +735,6 @@ export default function App() {
                 <span>Speech to Text</span>
               </button>
             </div>
-
-            {/* API Key Config Button */}
-            <button
-              onClick={() => setShowApiKeyModal(true)}
-              className={`glass px-3 py-1.5 text-xs font-semibold rounded-xl flex items-center gap-2 transition-all ${
-                userSavedApiKey 
-                ? 'border-emerald-400/40 text-emerald-300 bg-emerald-950/20' 
-                : 'text-slate-300 hover:border-cyan-400/40'
-              }`}
-              title="Configure Personal Gemini API Key"
-            >
-              <Key size={14} className={userSavedApiKey ? "text-emerald-400" : "text-cyan-400"} />
-              <span className="hidden sm:inline">{userSavedApiKey ? 'My API Key Active' : 'Set Gemini Key'}</span>
-            </button>
 
             {/* User Auth Section */}
             {currentUser ? (
@@ -855,18 +796,23 @@ export default function App() {
             </motion.div>
           )}
 
-          {apiKeySuccessNotice && (
+          {errorNotice && (
             <motion.div
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
-              className="glass p-3 px-5 border-cyan-400/40 bg-cyan-950/30 text-cyan-200 flex items-center justify-between text-xs rounded-xl"
+              className="glass p-3 px-5 border-rose-400/40 bg-rose-950/30 text-rose-200 flex items-center justify-between text-xs rounded-xl"
             >
               <div className="flex items-center gap-2">
-                <Key size={16} className="text-cyan-400" />
-                <span>{apiKeySuccessNotice}</span>
+                <AlertCircle size={16} className="text-rose-400 shrink-0" />
+                <span>{errorNotice}</span>
               </div>
-              <span className="text-[10px] text-cyan-400/70 uppercase font-mono">Preferences Updated</span>
+              <button
+                onClick={() => setErrorNotice(null)}
+                className="text-rose-300/70 hover:text-white ml-4 font-mono text-xs"
+              >
+                Dismiss
+              </button>
             </motion.div>
           )}
         </AnimatePresence>
@@ -943,12 +889,12 @@ export default function App() {
                         System Voices ({voices.length})
                       </label>
                       <div className="max-h-48 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">
-                        {voices.map((v) => (
+                        {voices.map((v, idx) => (
                           <button
-                            key={v.name}
+                            key={`${v.voiceURI || v.name}-${v.lang}-${idx}`}
                             onClick={() => { setSelectedVoice(v); setLastAudioBlob(null); }}
                             className={`w-full text-left p-2.5 rounded-lg border transition-all ${
-                              selectedVoice?.name === v.name
+                              selectedVoice === v || (selectedVoice?.name === v.name && selectedVoice?.lang === v.lang)
                               ? 'bg-cyan-400/10 border-cyan-400/40 text-white'
                               : 'glass border-transparent text-slate-400 hover:border-white/10'
                             }`}
@@ -1411,9 +1357,7 @@ export default function App() {
                     </span>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-0.5">
-                    {userSavedApiKey 
-                      ? 'Using your personal Gemini API key with direct cloud quota.' 
-                      : 'Text is synthesized with Gemini Neural TTS and ready for instant audio download.'}
+                    Text is synthesized with Gemini Neural TTS and ready for instant audio download.
                   </p>
                 </div>
               </div>
@@ -1433,125 +1377,6 @@ export default function App() {
 
         </main>
       </div>
-
-      {/* Personal Gemini API Key Modal */}
-      <AnimatePresence>
-        {showApiKeyModal && (
-          <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.95 }}
-              className="glass p-6 sm:p-8 rounded-2xl w-full max-w-lg border border-white/20 shadow-2xl relative space-y-5"
-            >
-              <div className="flex items-center justify-between border-b border-white/10 pb-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-cyan-400/10 border border-cyan-400/30 flex items-center justify-center text-cyan-400">
-                    <Key size={20} />
-                  </div>
-                  <div>
-                    <h3 className="text-base font-bold text-white">Use Your Own Gemini API Key</h3>
-                    <p className="text-xs text-slate-400">Unlimited free tier access directly with Google AI Studio</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setShowApiKeyModal(false)}
-                  className="text-slate-400 hover:text-white p-1 rounded-lg text-lg"
-                >
-                  ×
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                <div className="glass p-3 rounded-xl border border-cyan-400/20 bg-cyan-950/20 text-xs text-slate-300 space-y-2">
-                  <div className="flex items-center gap-2 text-cyan-300 font-semibold">
-                    <ShieldCheck size={16} />
-                    <span>How it works:</span>
-                  </div>
-                  <p className="leading-relaxed">
-                    You can obtain a 100% free Gemini API key from Google AI Studio. When signed in, your key is securely stored in your personal Firestore profile so you can use VoxAI anywhere.
-                  </p>
-                  <a 
-                    href="https://aistudio.google.com/app/apikey" 
-                    target="_blank" 
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 text-cyan-400 hover:underline font-semibold text-xs pt-1"
-                  >
-                    <span>Get a free key from Google AI Studio</span>
-                    <ExternalLink size={12} />
-                  </a>
-                </div>
-
-                <div className="space-y-2">
-                  <label className="text-xs font-semibold text-slate-300 flex justify-between">
-                    <span>Gemini API Key</span>
-                    {userSavedApiKey && (
-                      <span className="text-emerald-400 font-mono text-[10px]">● Currently Active</span>
-                    )}
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showApiKeyText ? 'text' : 'password'}
-                      value={apiKeyInput}
-                      onChange={(e) => setApiKeyInput(e.target.value)}
-                      placeholder="AIzaSy..."
-                      className="w-full bg-slate-900/90 border border-white/15 focus:border-cyan-400 rounded-xl px-4 py-3 text-xs text-white outline-none font-mono pr-10"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowApiKeyText(!showApiKeyText)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
-                    >
-                      {showApiKeyText ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-2 border-t border-white/10">
-                {userSavedApiKey ? (
-                  <button
-                    onClick={() => {
-                      setApiKeyInput('');
-                      setUserSavedApiKey('');
-                      localStorage.removeItem('voxai_custom_api_key');
-                      if (currentUser) {
-                        setDoc(doc(db, 'users', currentUser.uid), { customGeminiApiKey: '' }, { merge: true });
-                      }
-                      setShowApiKeyModal(false);
-                      setApiKeySuccessNotice('Cleared personal API key');
-                      setTimeout(() => setApiKeySuccessNotice(null), 3000);
-                    }}
-                    className="text-xs text-rose-400 hover:underline"
-                  >
-                    Remove Saved Key
-                  </button>
-                ) : (
-                  <div />
-                )}
-
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => setShowApiKeyModal(false)}
-                    className="px-4 py-2 text-xs text-slate-300 hover:text-white rounded-xl"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleSaveApiKey}
-                    disabled={isSavingApiKey}
-                    className="px-5 py-2.5 rounded-xl text-xs font-bold bg-cyan-400 hover:bg-cyan-300 text-slate-950 flex items-center gap-2 accent-glow cursor-pointer"
-                  >
-                    <Save size={14} />
-                    <span>{isSavingApiKey ? 'Saving...' : 'Save & Apply Key'}</span>
-                  </button>
-                </div>
-              </div>
-
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
 
     </div>
   );
